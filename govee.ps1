@@ -21,7 +21,7 @@ $GoveeConfig = @{
     ApiKey                  = 'FBAAROSHGOEGZHMLQRHGAJECBGUERJPRWIRXWVRVYZXDGMXX'
 
     BusinessProgram         = 'GOVEE'
-    HostnamePrefix          = 'GOVEE-'
+    HostnamePrefix          = 'GOVEE-LP'
     MaxHostnameLength       = 15     # Windows computer name limit
     MaxRepresentativeLength = 100
     RequestTimeoutSeconds   = 30
