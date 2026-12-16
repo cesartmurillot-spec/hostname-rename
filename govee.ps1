@@ -1,85 +1,123 @@
 
-# ==========================================
-# GOVEE COMPUTER RENAMING UTILITY
-# ==========================================
+# ==========================================================
+# GOVEE COMPUTER RENAMING AND REGISTRATION UTILITY
+# ==========================================================
 
-Clear-Host
+# ---------------- CONFIGURATION ---------------------------
 
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host "       GOVEE COMPUTER RENAMING UTILITY" -ForegroundColor Cyan
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host ""
+$ApiUrl = "https://script.google.com/macros/s/AKfycbz5l-XduE48sPFNAWxhk-R4ahzvxCcc4KQhEZ5XxWxRrkqeYcB42dbMDvk_av_u8V7-/exec"
+$ApiKey = "FBAAROSHGOEGZHMLQRHGAJECBGUERJPRWIRXWVRVYZXDGMXX"
 
-# Request information
-$DeviceName = Read-Host "Enter Device Name or Host"
-$Representative = Read-Host "Enter Representative Name"
+# ---------------- ADMINISTRATOR CHECK ---------------------
 
-# Validate input
-if ([string]::IsNullOrWhiteSpace($DeviceName) -or
-    [string]::IsNullOrWhiteSpace($Representative)) {
+$IsAdmin = ([Security.Principal.WindowsPrincipal] `
+    [Security.Principal.WindowsIdentity]::GetCurrent()
+).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)
 
+# ---------------- COLLECT INFORMATION ---------------------
+
+if (-not $env:GOVEE_RENAME_ELEVATED) {
+
+    Clear-Host
+
+    Write-Host "==================================================" -ForegroundColor Cyan
+    Write-Host "          GOVEE COMPUTER RENAMING UTILITY" -ForegroundColor Cyan
+    Write-Host "==================================================" -ForegroundColor Cyan
     Write-Host ""
-    Write-Host "ERROR: Both fields are required." -ForegroundColor Red
-    Read-Host "Press Enter to exit"
-    exit
-}
 
-# Generate hostname
-$DeviceName = $DeviceName.Trim()
+    $DeviceName = Read-Host "Enter Device Name or Host"
+    $Representative = Read-Host "Enter Representative Name"
 
-# Remove invalid Windows hostname characters
-$DeviceName = $DeviceName -replace '[^a-zA-Z0-9-]', '-'
-$DeviceName = $DeviceName -replace '-+', '-'
-$DeviceName = $DeviceName.Trim('-')
+    # Validate input
+    if ([string]::IsNullOrWhiteSpace($DeviceName) -or
+        [string]::IsNullOrWhiteSpace($Representative)) {
 
-$NewHostname = "GOVEE-$DeviceName"
+        Write-Host "ERROR: Both fields are required." -ForegroundColor Red
+        Read-Host "Press Enter to exit"
+        exit
+    }
 
-# Validate Windows hostname length
-if ($NewHostname.Length -gt 15) {
+    # Generate hostname
+    $DeviceName = $DeviceName.Trim()
+    $DeviceName = $DeviceName -replace '[^a-zA-Z0-9-]', '-'
+    $DeviceName = $DeviceName -replace '-+', '-'
+    $DeviceName = $DeviceName.Trim('-')
+
+    $NewHostname = "GOVEE-$DeviceName"
+
+    # Validate hostname
+    if ($DeviceName.Length -eq 0 -or $NewHostname.Length -gt 15) {
+
+        Write-Host ""
+        Write-Host "ERROR: Invalid hostname." -ForegroundColor Red
+        Write-Host "Maximum Windows hostname length: 15 characters."
+        Write-Host "Generated hostname: $NewHostname"
+
+        Read-Host "Press Enter to exit"
+        exit
+    }
+
+    # Display registration details
     Write-Host ""
-    Write-Host "ERROR: Hostname exceeds Windows 15-character limit." -ForegroundColor Red
-    Write-Host "Generated hostname: $NewHostname"
-    Read-Host "Press Enter to exit"
-    exit
-}
+    Write-Host "================ REGISTRATION DETAILS ================" -ForegroundColor Cyan
 
-if ($DeviceName.Length -eq 0) {
-    Write-Host "ERROR: Invalid device name." -ForegroundColor Red
-    Read-Host "Press Enter to exit"
-    exit
-}
+    Write-Host "Business Program : GOVEE"
+    Write-Host "Device Name      : $DeviceName"
+    Write-Host "Representative   : $Representative"
+    Write-Host "New Hostname     : $NewHostname" -ForegroundColor Green
+    Write-Host "Current Hostname : $env:COMPUTERNAME"
 
-# Display information
-Write-Host ""
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host "             REGISTRATION DETAILS"
-Write-Host "==========================================" -ForegroundColor Cyan
-
-Write-Host "Device Name       : $DeviceName"
-Write-Host "Representative    : $Representative"
-Write-Host "Generated Hostname: $NewHostname" -ForegroundColor Green
-Write-Host "Current Hostname  : $env:COMPUTERNAME"
-
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host ""
-
-# Confirm operation
-$Confirmation = Read-Host "Proceed with computer renaming? (Y/N)"
-
-if ($Confirmation -notmatch '^(Y|YES)$') {
+    Write-Host "======================================================" -ForegroundColor Cyan
     Write-Host ""
-    Write-Host "Operation cancelled." -ForegroundColor Yellow
-    Read-Host "Press Enter to exit"
-    exit
+
+    $Confirmation = Read-Host "Proceed with renaming? (Y/N)"
+
+    if ($Confirmation -notmatch '^(Y|YES)$') {
+        Write-Host "Operation cancelled." -ForegroundColor Yellow
+        Read-Host "Press Enter to exit"
+        exit
+    }
+
+    # Save information for elevated process
+    $env:GOVEE_DEVICE = $DeviceName
+    $env:GOVEE_REPRESENTATIVE = $Representative
+    $env:GOVEE_RENAME_ELEVATED = "1"
+
+    # Ensure script is running from a physical file
+    if (-not $PSCommandPath) {
+        Write-Host "ERROR: Script must be downloaded to a temporary file." -ForegroundColor Red
+        Read-Host "Press Enter to exit"
+        exit
+    }
+
+    # Request administrator privileges
+    if (-not $IsAdmin) {
+
+        Write-Host ""
+        Write-Host "Requesting administrator privileges..." -ForegroundColor Yellow
+
+        try {
+            Start-Process powershell.exe -Verb RunAs -ArgumentList @(
+                "-NoProfile",
+                "-ExecutionPolicy", "Bypass",
+                "-File", "`"$PSCommandPath`""
+            ) -ErrorAction Stop
+        }
+        catch {
+            Write-Host "Administrator elevation failed: $($_.Exception.Message)" -ForegroundColor Red
+            Read-Host "Press Enter to exit"
+        }
+
+        exit
+    }
 }
 
-
-# ==========================================
-# ADMINISTRATOR PROCESS
-# ==========================================
+# ---------------- ELEVATED PROCESS ------------------------
 
 if (-not $IsAdmin) {
-    Write-Host "Administrator privileges required." -ForegroundColor Red
+    Write-Host "ERROR: Administrator privileges required." -ForegroundColor Red
     Read-Host "Press Enter to exit"
     exit
 }
@@ -90,71 +128,106 @@ $NewHostname = "GOVEE-$DeviceName"
 
 Clear-Host
 
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host "       GOVEE COMPUTER RENAMING UTILITY" -ForegroundColor Cyan
-Write-Host "==========================================" -ForegroundColor Cyan
+Write-Host "==================================================" -ForegroundColor Cyan
+Write-Host "          GOVEE COMPUTER RENAMING UTILITY" -ForegroundColor Cyan
+Write-Host "==================================================" -ForegroundColor Cyan
+
+# ---------------- STEP 1: RENAME COMPUTER ----------------
 
 try {
 
-    # STEP 1: Rename Windows computer
     Write-Host ""
-    Write-Host "[1/2] Renaming computer..." -ForegroundColor Yellow
+    Write-Host "[1/2] Renaming Windows computer..." -ForegroundColor Yellow
 
-    Rename-Computer -NewName $NewHostname -Force -ErrorAction Stop
+    if ($env:COMPUTERNAME -ne $NewHostname) {
+        Rename-Computer -NewName $NewHostname -Force -ErrorAction Stop
+    }
 
-    Write-Host "Computer renamed successfully." -ForegroundColor Green
+    Write-Host "Computer rename command completed." -ForegroundColor Green
 
-    # STEP 2: Submit information to Google Sheets
+}
+catch {
+
+    Write-Host ""
+    Write-Host "RENAMING FAILED!" -ForegroundColor Red
+    Write-Host $_.Exception.Message
+
+    Read-Host "Press Enter to exit"
+    exit
+}
+
+# ---------------- STEP 2: GOOGLE SHEETS ------------------
+
+try {
+
     Write-Host ""
     Write-Host "[2/2] Registering computer in Google Sheets..." -ForegroundColor Yellow
 
     $Payload = @{
-        key = "FBAAROSHGOEGZHMLQRHGAJECBGUERJPRWIRXWVRVYZXDGMXX"
+        key = $ApiKey
         businessProgram = "GOVEE"
         hostname = $NewHostname
         representative = $Representative
     }
 
     $Response = Invoke-RestMethod `
-        -Uri "https://script.google.com/macros/s/AKfycbz5l-XduE48sPFNAWxhk-R4ahzvxCcc4KQhEZ5XxWxRrkqeYcB42dbMDvk_av_u8V7-/exec" `
+        -Uri $ApiUrl `
         -Method POST `
         -ContentType "application/json" `
         -Body ($Payload | ConvertTo-Json) `
         -ErrorAction Stop
 
     if (-not $Response.success) {
-        throw "Cloud registration failed: $($Response.message)"
+        throw $Response.message
     }
 
-    # STEP 3: Display final results
-    Write-Host ""
-    Write-Host "==========================================" -ForegroundColor Green
-    Write-Host "          OPERATION SUCCESSFUL"
-    Write-Host "==========================================" -ForegroundColor Green
+    $RegistrationStatus = "Confirmed"
 
-    Write-Host "Business Program : GOVEE"
-    Write-Host "Hostname         : $NewHostname"
-    Write-Host "Representative   : $Representative"
-
-    Write-Host ""
-    Write-Host "Google Sheets    : Registration confirmed" -ForegroundColor Green
-    Write-Host "==========================================" -ForegroundColor Green
-
-    Write-Host ""
-    Write-Host "A Windows restart is required to apply the new hostname." -ForegroundColor Yellow
-
-    $Restart = Read-Host "Restart computer now? (Y/N)"
-
-    if ($Restart -match '^(Y|YES)$') {
-        Restart-Computer -Force
-    }
+    Write-Host "Cloud registration completed." -ForegroundColor Green
 
 }
 catch {
+
+    $RegistrationStatus = "Failed"
+
     Write-Host ""
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host ""
-    Write-Host "Check the computer rename and cloud registration status separately." -ForegroundColor Yellow
+    Write-Host "WARNING: Google Sheets registration failed." -ForegroundColor Red
+    Write-Host $_.Exception.Message
+
+}
+
+# ---------------- FINAL RESULTS --------------------------
+
+Write-Host ""
+Write-Host "==================================================" -ForegroundColor Cyan
+Write-Host "                 OPERATION RESULTS"
+Write-Host "==================================================" -ForegroundColor Cyan
+
+Write-Host "Business Program : GOVEE"
+Write-Host "Device Name      : $DeviceName"
+Write-Host "Representative   : $Representative"
+Write-Host "New Hostname     : $NewHostname"
+
+if ($RegistrationStatus -eq "Confirmed") {
+
+    Write-Host "Cloud Registration: CONFIRMED" -ForegroundColor Green
+
+}
+else {
+
+    Write-Host "Cloud Registration: FAILED" -ForegroundColor Red
+
+}
+
+Write-Host "==================================================" -ForegroundColor Cyan
+
+Write-Host ""
+Write-Host "A Windows restart is required to apply the new hostname." -ForegroundColor Yellow
+
+$Restart = Read-Host "Restart computer now? (Y/N)"
+
+if ($Restart -match '^(Y|YES)$') {
+    Restart-Computer -Force
 }
 
 Write-Host ""
