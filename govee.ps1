@@ -73,43 +73,88 @@ if ($Confirmation -notmatch '^(Y|YES)$') {
     exit
 }
 
-# Check administrator privileges
-$IsAdmin = ([Security.Principal.WindowsPrincipal] `
-    [Security.Principal.WindowsIdentity]::GetCurrent()
-).IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator
-)
+
+# ==========================================
+# ADMINISTRATOR PROCESS
+# ==========================================
 
 if (-not $IsAdmin) {
-    Write-Host ""
-    Write-Host "Requesting administrator privileges..." -ForegroundColor Yellow
-
-    $Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
-
-    Start-Process powershell.exe -Verb RunAs -ArgumentList $Arguments
+    Write-Host "Administrator privileges required." -ForegroundColor Red
+    Read-Host "Press Enter to exit"
     exit
 }
 
-# Rename computer
+$DeviceName = $env:GOVEE_DEVICE
+$Representative = $env:GOVEE_REPRESENTATIVE
+$NewHostname = "GOVEE-$DeviceName"
+
+Clear-Host
+
+Write-Host "==========================================" -ForegroundColor Cyan
+Write-Host "       GOVEE COMPUTER RENAMING UTILITY" -ForegroundColor Cyan
+Write-Host "==========================================" -ForegroundColor Cyan
+
 try {
+
+    # STEP 1: Rename Windows computer
+    Write-Host ""
+    Write-Host "[1/2] Renaming computer..." -ForegroundColor Yellow
+
     Rename-Computer -NewName $NewHostname -Force -ErrorAction Stop
 
+    Write-Host "Computer renamed successfully." -ForegroundColor Green
+
+    # STEP 2: Submit information to Google Sheets
+    Write-Host ""
+    Write-Host "[2/2] Registering computer in Google Sheets..." -ForegroundColor Yellow
+
+    $Payload = @{
+        key = "FBAAROSHGOEGZHMLQRHGAJECBGUERJPRWIRXWVRVYZXDGMXX"
+        businessProgram = "GOVEE"
+        hostname = $NewHostname
+        representative = $Representative
+    }
+
+    $Response = Invoke-RestMethod `
+        -Uri $ApiUrl `
+        -Method POST `
+        -ContentType "application/json" `
+        -Body ($Payload | ConvertTo-Json) `
+        -ErrorAction Stop
+
+    if (-not $Response.success) {
+        throw "Cloud registration failed: $($Response.message)"
+    }
+
+    # STEP 3: Display final results
     Write-Host ""
     Write-Host "==========================================" -ForegroundColor Green
-    Write-Host "          RENAMING SUCCESSFUL"
+    Write-Host "          OPERATION SUCCESSFUL"
     Write-Host "==========================================" -ForegroundColor Green
 
-    Write-Host "Device Name       : $DeviceName"
-    Write-Host "Representative    : $Representative"
-    Write-Host "New Hostname      : $NewHostname"
+    Write-Host "Business Program : GOVEE"
+    Write-Host "Hostname         : $NewHostname"
+    Write-Host "Representative   : $Representative"
+
+    Write-Host ""
+    Write-Host "Google Sheets    : Registration confirmed" -ForegroundColor Green
+    Write-Host "==========================================" -ForegroundColor Green
+
     Write-Host ""
     Write-Host "A Windows restart is required to apply the new hostname." -ForegroundColor Yellow
+
+    $Restart = Read-Host "Restart computer now? (Y/N)"
+
+    if ($Restart -match '^(Y|YES)$') {
+        Restart-Computer -Force
+    }
 
 }
 catch {
     Write-Host ""
-    Write-Host "RENAMING FAILED!" -ForegroundColor Red
-    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host ""
+    Write-Host "Check the computer rename and cloud registration status separately." -ForegroundColor Yellow
 }
 
 Write-Host ""
