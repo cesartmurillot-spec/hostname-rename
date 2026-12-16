@@ -1,273 +1,371 @@
+# =============================================================================
+# GOVEE-Rename.ps1
+# Renames this computer to GOVEE-<identifier> and registers it in Google Sheets.
+#
+# Run from an ELEVATED PowerShell window (Windows PowerShell 5.1 or PowerShell 7):
+#   IEX (irm "https://YOUR-DOMAIN/GOVEE-Rename.ps1")
+#
+# - No files are written to disk.
+# - The computer is NOT restarted automatically.
+# - Keep this file ASCII-only (plain English characters) so it downloads
+#   correctly in Windows PowerShell 5.1.
+# =============================================================================
 
-# ==========================================================
-# GOVEE COMPUTER RENAMING AND REGISTRATION UTILITY
-# ==========================================================
+# ------------------------------ CONFIGURATION --------------------------------
+$GoveeConfig = @{
+    # Web App URL from Apps Script (Deploy > Manage deployments). Ends in /exec.
+    AppsScriptUrl           = 'https://script.google.com/macros/s/REPLACE_WITH_DEPLOYMENT_ID/exec'
 
-# ---------------- CONFIGURATION ---------------------------
+    # Must match the API_KEY Script Property in Apps Script.
+    # Leave as '' (empty) to be prompted for the key each run instead.
+    ApiKey                  = 'REPLACE-WITH-YOUR-API-KEY'
 
-$ApiUrl = "https://script.google.com/macros/s/AKfycbz5l-XduE48sPFNAWxhk-R4ahzvxCcc4KQhEZ5XxWxRrkqeYcB42dbMDvk_av_u8V7-/exec"
-$ApiKey = "FBAAROSHGOEGZHMLQRHGAJECBGUERJPRWIRXWVRVYZXDGMXX"
+    BusinessProgram         = 'GOVEE'
+    HostnamePrefix          = 'GOVEE-'
+    MaxHostnameLength       = 15     # Windows computer name limit
+    MaxRepresentativeLength = 100
+    RequestTimeoutSeconds   = 30
+}
+# ---------------------------- END CONFIGURATION ------------------------------
 
-# ---------------- ADMINISTRATOR CHECK ---------------------
 
-
-# Check whether the current PowerShell session is elevated
-$Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
-
-$IsAdmin = $Principal.IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator
-)
-
-if (-not $IsAdmin) {
-
-    Write-Host "Administrator privileges are required." -ForegroundColor Yellow
-    Write-Host "Requesting elevation..." -ForegroundColor Yellow
-
-    # Obtain the complete script content.
-    # When running through iex, this must be provided by the launcher.
-    if (-not $env:GOVEE_SCRIPT_CONTENT) {
-        throw "Script content is unavailable for administrator elevation."
-    }
-
-    $ScriptContent = $env:GOVEE_SCRIPT_CONTENT
-
-    # Encode the script for execution in the elevated PowerShell process
-    $EncodedCommand = [Convert]::ToBase64String(
-        [Text.Encoding]::Unicode.GetBytes($ScriptContent)
+function Invoke-GoveeRegistration {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Config
     )
 
-    try {
-        Start-Process powershell.exe -Verb RunAs -ArgumentList @(
-            "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
-            "-EncodedCommand", $EncodedCommand
-        ) -ErrorAction Stop
-    }
-    catch {
-        Write-Host "Elevation was cancelled or failed." -ForegroundColor Red
-        Write-Host $_.Exception.Message
-    }
+    $ErrorActionPreference = 'Stop'
 
-    return
-}
+    # ----------------------------- Output helpers ----------------------------
+    function Write-Step { param([string]$Text) Write-Host $Text -ForegroundColor Cyan }
+    function Write-Ok   { param([string]$Text) Write-Host $Text -ForegroundColor Green }
+    function Write-Warn { param([string]$Text) Write-Host $Text -ForegroundColor Yellow }
+    function Write-Fail { param([string]$Text) Write-Host $Text -ForegroundColor Red }
 
-Write-Host "Administrator privileges confirmed." -ForegroundColor Green
-
-
-# ---------------- COLLECT INFORMATION ---------------------
-
-if (-not $env:GOVEE_RENAME_ELEVATED) {
-
-    Clear-Host
-
-    Write-Host "==================================================" -ForegroundColor Cyan
-    Write-Host "          GOVEE COMPUTER RENAMING UTILITY" -ForegroundColor Cyan
-    Write-Host "==================================================" -ForegroundColor Cyan
-    Write-Host ""
-
-    $DeviceName = Read-Host "Enter Device Name or Host"
-    $Representative = Read-Host "Enter Representative Name"
-
-    # Validate input
-    if ([string]::IsNullOrWhiteSpace($DeviceName) -or
-        [string]::IsNullOrWhiteSpace($Representative)) {
-
-        Write-Host "ERROR: Both fields are required." -ForegroundColor Red
-        Read-Host "Press Enter to exit"
-        exit
+    # ----------------------------- Helper functions --------------------------
+    function Get-PendingComputerName {
+        # The name that will be active after the next restart.
+        try {
+            return (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName' -Name 'ComputerName').ComputerName
+        }
+        catch { return $null }
     }
 
-    # Generate hostname
-    $DeviceName = $DeviceName.Trim()
-    $DeviceName = $DeviceName -replace '[^a-zA-Z0-9-]', '-'
-    $DeviceName = $DeviceName -replace '-+', '-'
-    $DeviceName = $DeviceName.Trim('-')
-
-    $NewHostname = "GOVEE-$DeviceName"
-
-    # Validate hostname
-    if ($DeviceName.Length -eq 0 -or $NewHostname.Length -gt 15) {
-
-        Write-Host ""
-        Write-Host "ERROR: Invalid hostname." -ForegroundColor Red
-        Write-Host "Maximum Windows hostname length: 15 characters."
-        Write-Host "Generated hostname: $NewHostname"
-
-        Read-Host "Press Enter to exit"
-        exit
+    function Get-LocalIPAddressStrings {
+        $addresses = @()
+        foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            foreach ($unicast in $nic.GetIPProperties().UnicastAddresses) {
+                $addresses += $unicast.Address.ToString()
+            }
+        }
+        return $addresses
     }
 
-    # Display registration details
-    Write-Host ""
-    Write-Host "================ REGISTRATION DETAILS ================" -ForegroundColor Cyan
-
-    Write-Host "Business Program : GOVEE"
-    Write-Host "Device Name      : $DeviceName"
-    Write-Host "Representative   : $Representative"
-    Write-Host "New Hostname     : $NewHostname" -ForegroundColor Green
-    Write-Host "Current Hostname : $env:COMPUTERNAME"
-
-    Write-Host "======================================================" -ForegroundColor Cyan
-    Write-Host ""
-
-    $Confirmation = Read-Host "Proceed with renaming? (Y/N)"
-
-    if ($Confirmation -notmatch '^(Y|YES)$') {
-        Write-Host "Operation cancelled." -ForegroundColor Yellow
-        Read-Host "Press Enter to exit"
-        exit
+    function Get-IdentifierError {
+        param([string]$Identifier)
+        if ([string]::IsNullOrWhiteSpace($Identifier)) { return 'The hostname identifier cannot be empty.' }
+        if ($Identifier -notmatch '^[A-Za-z0-9-]+$') { return 'Only letters, digits and hyphens are allowed (no spaces or special characters).' }
+        if ($Identifier.StartsWith('-') -or $Identifier.EndsWith('-')) { return 'The identifier cannot start or end with a hyphen.' }
+        $fullName = $Config.HostnamePrefix + $Identifier
+        if ($fullName.Length -gt $Config.MaxHostnameLength) {
+            $maxIdentifier = $Config.MaxHostnameLength - $Config.HostnamePrefix.Length
+            return "The identifier is too long. Maximum $maxIdentifier characters (Windows limits computer names to $($Config.MaxHostnameLength))."
+        }
+        return $null
     }
 
-    # Save information for elevated process
-    $env:GOVEE_DEVICE = $DeviceName
-    $env:GOVEE_REPRESENTATIVE = $Representative
-    $env:GOVEE_RENAME_ELEVATED = "1"
-
-    # Ensure script is running from a physical file
-    if (-not $PSCommandPath) {
-        Write-Host "ERROR: Script must be downloaded to a temporary file." -ForegroundColor Red
-        Read-Host "Press Enter to exit"
-        exit
+    function Get-RepresentativeError {
+        param([string]$Name)
+        if ([string]::IsNullOrWhiteSpace($Name)) { return 'The representative name cannot be empty.' }
+        if ($Name.Length -gt $Config.MaxRepresentativeLength) { return "The name is too long (maximum $($Config.MaxRepresentativeLength) characters)." }
+        if ($Name -match '[\p{Cc}]') { return 'The name contains invalid control characters.' }
+        return $null
     }
 
-    # Request administrator privileges
-    if (-not $IsAdmin) {
+    function Get-HttpStatusCode {
+        param($ErrorRecord)
+        try {
+            if ($ErrorRecord.Exception.Response) { return [int]$ErrorRecord.Exception.Response.StatusCode }
+        }
+        catch { }
+        return $null
+    }
 
-        Write-Host ""
-        Write-Host "Requesting administrator privileges..." -ForegroundColor Yellow
+    function Send-Registration {
+        param([string]$Hostname, [string]$Representative, [string]$ApiKey)
+
+        # Field names must match GOVEE-Registration.gs exactly.
+        $payload = [ordered]@{
+            businessProgram = $Config.BusinessProgram
+            hostname        = $Hostname
+            representative  = $Representative
+            apiKey          = $ApiKey
+        }
+        $json  = $payload | ConvertTo-Json -Compress
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)   # keeps accents intact in PS 5.1
 
         try {
-            Start-Process powershell.exe -Verb RunAs -ArgumentList @(
-                "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-File", "`"$PSCommandPath`""
-            ) -ErrorAction Stop
+            $raw = Invoke-RestMethod -Uri $Config.AppsScriptUrl -Method Post -Body $bytes `
+                -ContentType 'application/json; charset=utf-8' `
+                -TimeoutSec $Config.RequestTimeoutSeconds -ErrorAction Stop
         }
         catch {
-            Write-Host "Administrator elevation failed: $($_.Exception.Message)" -ForegroundColor Red
-            Read-Host "Press Enter to exit"
+            $err        = $_
+            $statusCode = Get-HttpStatusCode -ErrorRecord $err
+            $detail     = $err.Exception.Message
+
+            if ($statusCode) {
+                switch ($statusCode) {
+                    { $_ -in 401, 403 } { $text = "Access denied (HTTP $statusCode). The Web App must be deployed with 'Who has access: Anyone'." }
+                    404                 { $text = 'Web App not found (HTTP 404). Check the AppsScriptUrl in the script configuration.' }
+                    429                 { $text = 'Google rate limit reached (HTTP 429). Wait a few minutes before trying again.' }
+                    default             { $text = "The server returned HTTP $statusCode. $detail" }
+                }
+            }
+            elseif ($detail -match 'timed out|timeout|canceled|cancelled') {
+                $text = 'The request timed out. The record MAY have been saved - check the spreadsheet before trying again.'
+            }
+            else {
+                $text = "Network error: $detail"
+            }
+            return [pscustomobject]@{ Status = 'Failed'; Message = $text }
         }
 
-        exit
-    }
-}
+        # Invoke-RestMethod parses JSON automatically. HTML or text means something is wrong.
+        $response = $raw
+        if ($raw -is [string]) {
+            try { $response = $raw | ConvertFrom-Json }
+            catch {
+                return [pscustomobject]@{
+                    Status  = 'Failed'
+                    Message = 'The server did not return valid JSON. Check that the URL is the /exec Web App URL and that access is set to Anyone.'
+                }
+            }
+        }
+        if ($null -eq $response -or $null -eq $response.PSObject.Properties['success']) {
+            return [pscustomobject]@{ Status = 'Failed'; Message = 'The server response has an unexpected format.' }
+        }
 
-# ---------------- ELEVATED PROCESS ------------------------
+        if ($response.success -eq $true) {
+            if ($response.hostname -ine $Hostname) {
+                return [pscustomobject]@{ Status = 'Failed'; Message = 'The server confirmed a different hostname than the one submitted.' }
+            }
+            return [pscustomobject]@{ Status = 'Success'; Message = [string]$response.message }
+        }
 
-if (-not $IsAdmin) {
-    Write-Host "ERROR: Administrator privileges required." -ForegroundColor Red
-    Read-Host "Press Enter to exit"
-    exit
-}
-
-$DeviceName = $env:GOVEE_DEVICE
-$Representative = $env:GOVEE_REPRESENTATIVE
-$NewHostname = "GOVEE-$DeviceName"
-
-Clear-Host
-
-Write-Host "==================================================" -ForegroundColor Cyan
-Write-Host "          GOVEE COMPUTER RENAMING UTILITY" -ForegroundColor Cyan
-Write-Host "==================================================" -ForegroundColor Cyan
-
-# ---------------- STEP 1: RENAME COMPUTER ----------------
-
-try {
-
-    Write-Host ""
-    Write-Host "[1/2] Renaming Windows computer..." -ForegroundColor Yellow
-
-    if ($env:COMPUTERNAME -ne $NewHostname) {
-        Rename-Computer -NewName $NewHostname -Force -ErrorAction Stop
-    }
-
-    Write-Host "Computer rename command completed." -ForegroundColor Green
-
-}
-catch {
-
-    Write-Host ""
-    Write-Host "RENAMING FAILED!" -ForegroundColor Red
-    Write-Host $_.Exception.Message
-
-    Read-Host "Press Enter to exit"
-    exit
-}
-
-# ---------------- STEP 2: GOOGLE SHEETS ------------------
-
-try {
-
-    Write-Host ""
-    Write-Host "[2/2] Registering computer in Google Sheets..." -ForegroundColor Yellow
-
-    $Payload = @{
-        key = $ApiKey
-        businessProgram = "GOVEE"
-        hostname = $NewHostname
-        representative = $Representative
+        $code = ''
+        if ($response.PSObject.Properties['code']) { $code = [string]$response.code }
+        switch ($code) {
+            'DUPLICATE'            { return [pscustomobject]@{ Status = 'Duplicate'; Message = [string]$response.message } }
+            'AUTH_FAILED'          { return [pscustomobject]@{ Status = 'Failed'; Message = 'The API key was rejected. It must match the API_KEY Script Property in Apps Script.' } }
+            'SERVER_MISCONFIGURED' { return [pscustomobject]@{ Status = 'Failed'; Message = 'The Apps Script has no API_KEY configured. Set it in Project Settings > Script Properties.' } }
+            'SHEET_ACCESS'         { return [pscustomobject]@{ Status = 'Failed'; Message = 'Apps Script cannot open the spreadsheet. Check the spreadsheet ID and that the deploying account can edit it.' } }
+            'SHEET_FORMAT'         { return [pscustomobject]@{ Status = 'Failed'; Message = "The worksheet headers are not as expected. $($response.message)" } }
+            'BUSY'                 { return [pscustomobject]@{ Status = 'Failed'; Message = 'The server is busy. Wait a moment and run the script again.' } }
+            default                { return [pscustomobject]@{ Status = 'Failed'; Message = "Server message: $($response.message)" } }
+        }
     }
 
-    $Response = Invoke-RestMethod `
-        -Uri $ApiUrl `
-        -Method POST `
-        -ContentType "application/json" `
-        -Body ($Payload | ConvertTo-Json) `
-        -ErrorAction Stop
+    # ------------------------------ Banner -----------------------------------
+    Write-Host ''
+    Write-Host '=== GOVEE Computer Registration ===' -ForegroundColor Cyan
+    Write-Host ''
 
-    if (-not $Response.success) {
-        throw $Response.message
+    # ------------------------ 1. Environment checks --------------------------
+    if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
+        Write-Fail 'This script only runs on Windows.'
+        return
     }
 
-    $RegistrationStatus = "Confirmed"
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Write-Fail 'This script must run in an elevated PowerShell window (Run as administrator).'
+        return
+    }
 
-    Write-Host "Cloud registration completed." -ForegroundColor Green
+    # Windows PowerShell 5.1 may default to old TLS versions.
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    }
+    catch { }
 
+    # ------------------------ 2. Configuration checks ------------------------
+    $urlPattern = '^https://script\.google\.com/(macros|a/macros/[^/]+)/s/[^/]+/exec$'
+    if ($Config.AppsScriptUrl -match 'REPLACE_WITH' -or $Config.AppsScriptUrl -notmatch $urlPattern) {
+        Write-Fail 'The AppsScriptUrl in the script configuration is missing or invalid. It must be the Web App URL ending in /exec.'
+        return
+    }
+
+    $apiKey = [string]$Config.ApiKey
+    if ($apiKey -eq 'REPLACE-WITH-YOUR-API-KEY') {
+        Write-Fail 'The ApiKey in the script configuration has not been set.'
+        return
+    }
+    if ([string]::IsNullOrWhiteSpace($apiKey)) {
+        $secureKey = Read-Host 'API key' -AsSecureString
+        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
+        try { $apiKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+        if ([string]::IsNullOrWhiteSpace($apiKey)) {
+            Write-Fail 'No API key was provided. No changes were made.'
+            return
+        }
+    }
+
+    # -------------------- 3. Pre-flight connectivity check -------------------
+    Write-Step 'Checking connection to the registration service...'
+    try {
+        $health = Invoke-RestMethod -Uri $Config.AppsScriptUrl -Method Get -TimeoutSec $Config.RequestTimeoutSeconds -ErrorAction Stop
+    }
+    catch {
+        Write-Fail "Cannot reach the registration service: $($_.Exception.Message)"
+        Write-Fail 'No changes were made. Check the internet connection and the AppsScriptUrl, then try again.'
+        return
+    }
+    if ($health -is [string] -or $null -eq $health -or $null -eq $health.PSObject.Properties['success']) {
+        Write-Fail 'The registration service returned an unexpected response (the Web App may not be deployed with access set to Anyone).'
+        Write-Fail 'No changes were made.'
+        return
+    }
+    Write-Ok 'Registration service is reachable.'
+    Write-Host ''
+
+    # --------------------------- 4. Collect user input -----------------------
+    $currentName = $env:COMPUTERNAME
+    $pendingName = Get-PendingComputerName
+    Write-Host "Current hostname : $currentName"
+    if ($pendingName -and ($pendingName -ine $currentName)) {
+        Write-Warn "A rename to '$pendingName' is already pending a restart."
+    }
+    Write-Host ''
+
+    $identifier = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $candidate = ([string](Read-Host 'Hostname Identifier (example: 023)')).Trim()
+        $problem = Get-IdentifierError -Identifier $candidate
+        if (-not $problem) { $identifier = $candidate.ToUpper(); break }
+        Write-Fail "  $problem"
+    }
+    if (-not $identifier) {
+        Write-Fail 'Too many invalid attempts. No changes were made.'
+        return
+    }
+
+    $representative = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $candidate = (([string](Read-Host 'Representative (full name)')) -replace '\s+', ' ').Trim()
+        $problem = Get-RepresentativeError -Name $candidate
+        if (-not $problem) { $representative = $candidate; break }
+        Write-Fail "  $problem"
+    }
+    if (-not $representative) {
+        Write-Fail 'Too many invalid attempts. No changes were made.'
+        return
+    }
+
+    $requestedHostname = ($Config.HostnamePrefix + $identifier).ToUpper()
+
+    # ------------------------- 5. Hostname conflict checks -------------------
+    $renameAlreadyDone = $false
+    if ($requestedHostname -ieq $currentName) {
+        Write-Warn "This computer is already named $requestedHostname. The rename will be skipped."
+        $renameAlreadyDone = $true
+    }
+    elseif ($pendingName -and ($requestedHostname -ieq $pendingName)) {
+        Write-Warn "The rename to $requestedHostname is already pending a restart. The rename will be skipped."
+        $renameAlreadyDone = $true
+    }
+    else {
+        # Best-effort network check: does another machine already answer to this name?
+        try {
+            $resolved = [System.Net.Dns]::GetHostAddresses($requestedHostname)
+            $localAddresses = Get-LocalIPAddressStrings
+            $foreign = @($resolved | Where-Object { $localAddresses -notcontains $_.ToString() })
+            if ($foreign.Count -gt 0) {
+                Write-Warn "WARNING: the name $requestedHostname already resolves on the network to: $(($foreign | ForEach-Object { $_.ToString() }) -join ', ')"
+                Write-Warn 'Another computer may already use this name (or an old DNS record exists).'
+                $answer = Read-Host 'Type YES to continue anyway'
+                if ($answer -cne 'YES') {
+                    Write-Fail 'Cancelled. No changes were made.'
+                    return
+                }
+            }
+        }
+        catch {
+            # Name does not resolve: no conflict detected.
+        }
+    }
+
+    # ----------------------------- 6. Confirmation ---------------------------
+    Write-Host ''
+    Write-Host '------------- Please confirm -------------'
+    Write-Host "Current hostname   : $currentName"
+    Write-Host "New hostname       : $requestedHostname"
+    Write-Host "Representative     : $representative"
+    Write-Host "Business program   : $($Config.BusinessProgram)"
+    Write-Host '------------------------------------------'
+    $confirm = ([string](Read-Host 'Proceed? (Y/N)')).Trim()
+    if ($confirm -notmatch '^(Y|YES)$') {
+        Write-Warn 'Cancelled. No changes were made.'
+        return
+    }
+    Write-Host ''
+
+    # ------------------------------ 7. Rename --------------------------------
+    if (-not $renameAlreadyDone) {
+        Write-Step "Renaming computer to $requestedHostname ..."
+        try {
+            Rename-Computer -NewName $requestedHostname -Force -WarningAction SilentlyContinue -ErrorAction Stop
+        }
+        catch {
+            Write-Fail "The computer could not be renamed: $($_.Exception.Message)"
+            Write-Fail 'No registration was sent to Google Sheets.'
+            return
+        }
+
+        # Confirm Windows really accepted the new name before reporting success.
+        $pendingAfter = Get-PendingComputerName
+        if ($pendingAfter -ine $requestedHostname) {
+            Write-Fail 'The rename command finished, but Windows did not store the new name. The rename was NOT applied.'
+            Write-Fail 'No registration was sent to Google Sheets.'
+            return
+        }
+        Write-Ok 'Rename submitted. It takes effect after the computer is restarted.'
+    }
+
+    # --------------------------- 8. Google Sheets registration ---------------
+    Write-Step 'Registering the computer in Google Sheets...'
+    $result = Send-Registration -Hostname $requestedHostname -Representative $representative -ApiKey $apiKey
+
+    Write-Host ''
+    switch ($result.Status) {
+        'Success' {
+            Write-Ok "Registration saved in Google Sheets: $($result.Message)"
+        }
+        'Duplicate' {
+            Write-Warn "The computer rename was submitted, but $requestedHostname is already registered in the spreadsheet."
+            Write-Warn 'No new row was added. If this is a different computer, choose another identifier.'
+        }
+        default {
+            Write-Fail 'The computer rename was submitted, but the spreadsheet registration FAILED.'
+            Write-Fail "Reason: $($result.Message)"
+            Write-Warn "Before running again, check the spreadsheet for $requestedHostname."
+            Write-Warn 'If it is not listed, run this script again with the same identifier: the pending rename is detected and only the registration is sent.'
+        }
+    }
+
+    # ------------------------------- 9. Summary ------------------------------
+    Write-Host ''
+    Write-Host '=============== Summary ===============' -ForegroundColor Cyan
+    Write-Host "Current hostname   : $($env:COMPUTERNAME)"
+    Write-Host "Requested hostname : $requestedHostname"
+    Write-Host '=======================================' -ForegroundColor Cyan
+    if ($requestedHostname -ine $env:COMPUTERNAME) {
+        Write-Warn 'A RESTART IS REQUIRED for the new hostname to take effect. Restart this computer when ready.'
+    }
+    Write-Host ''
 }
-catch {
 
-    $RegistrationStatus = "Failed"
-
-    Write-Host ""
-    Write-Host "WARNING: Google Sheets registration failed." -ForegroundColor Red
-    Write-Host $_.Exception.Message
-
-}
-
-# ---------------- FINAL RESULTS --------------------------
-
-Write-Host ""
-Write-Host "==================================================" -ForegroundColor Cyan
-Write-Host "                 OPERATION RESULTS"
-Write-Host "==================================================" -ForegroundColor Cyan
-
-Write-Host "Business Program : GOVEE"
-Write-Host "Device Name      : $DeviceName"
-Write-Host "Representative   : $Representative"
-Write-Host "New Hostname     : $NewHostname"
-
-if ($RegistrationStatus -eq "Confirmed") {
-
-    Write-Host "Cloud Registration: CONFIRMED" -ForegroundColor Green
-
-}
-else {
-
-    Write-Host "Cloud Registration: FAILED" -ForegroundColor Red
-
-}
-
-Write-Host "==================================================" -ForegroundColor Cyan
-
-Write-Host ""
-Write-Host "A Windows restart is required to apply the new hostname." -ForegroundColor Yellow
-
-$Restart = Read-Host "Restart computer now? (Y/N)"
-
-if ($Restart -match '^(Y|YES)$') {
-    Restart-Computer -Force
-}
-
-Write-Host ""
-Read-Host "Press Enter to exit"
+Invoke-GoveeRegistration -Config $GoveeConfig
