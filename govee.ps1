@@ -11,26 +11,49 @@ $ApiKey = "FBAAROSHGOEGZHMLQRHGAJECBGUERJPRWIRXWVRVYZXDGMXX"
 # ---------------- ADMINISTRATOR CHECK ---------------------
 
 
-function Test-IsAdministrator {
+# Check whether the current PowerShell session is elevated
+$Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
+
+$IsAdmin = $Principal.IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)
+
+if (-not $IsAdmin) {
+
+    Write-Host "Administrator privileges are required." -ForegroundColor Yellow
+    Write-Host "Requesting elevation..." -ForegroundColor Yellow
+
+    # Obtain the complete script content.
+    # When running through iex, this must be provided by the launcher.
+    if (-not $env:GOVEE_SCRIPT_CONTENT) {
+        throw "Script content is unavailable for administrator elevation."
+    }
+
+    $ScriptContent = $env:GOVEE_SCRIPT_CONTENT
+
+    # Encode the script for execution in the elevated PowerShell process
+    $EncodedCommand = [Convert]::ToBase64String(
+        [Text.Encoding]::Unicode.GetBytes($ScriptContent)
+    )
+
     try {
-        $Identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-
-        $Principal = New-Object System.Security.Principal.WindowsPrincipal($Identity)
-
-        return $Principal.IsInRole(
-            [System.Security.Principal.WindowsBuiltInRole]::Administrator
-        )
+        Start-Process powershell.exe -Verb RunAs -ArgumentList @(
+            "-NoProfile",
+            "-ExecutionPolicy", "Bypass",
+            "-EncodedCommand", $EncodedCommand
+        ) -ErrorAction Stop
     }
     catch {
-        Write-Host "Administrator verification error: $($_.Exception.Message)" -ForegroundColor Red
-        return $false
+        Write-Host "Elevation was cancelled or failed." -ForegroundColor Red
+        Write-Host $_.Exception.Message
     }
+
+    return
 }
 
-$IsAdmin = Test-IsAdministrator
+Write-Host "Administrator privileges confirmed." -ForegroundColor Green
 
-Write-Host "Current Windows User: $([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)"
-Write-Host "Administrator Status: $IsAdmin"
 
 # ---------------- COLLECT INFORMATION ---------------------
 
