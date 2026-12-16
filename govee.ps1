@@ -10,11 +10,27 @@ $ApiKey = "FBAAROSHGOEGZHMLQRHGAJECBGUERJPRWIRXWVRVYZXDGMXX"
 
 # ---------------- ADMINISTRATOR CHECK ---------------------
 
-$IsAdmin = ([Security.Principal.WindowsPrincipal] `
-    [Security.Principal.WindowsIdentity]::GetCurrent()
-).IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator
-)
+
+function Test-IsAdministrator {
+    try {
+        $Identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+
+        $Principal = New-Object System.Security.Principal.WindowsPrincipal($Identity)
+
+        return $Principal.IsInRole(
+            [System.Security.Principal.WindowsBuiltInRole]::Administrator
+        )
+    }
+    catch {
+        Write-Host "Administrator verification error: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    }
+}
+
+$IsAdmin = Test-IsAdministrator
+
+Write-Host "Current Windows User: $([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+Write-Host "Administrator Status: $IsAdmin"
 
 # ---------------- COLLECT INFORMATION ---------------------
 
