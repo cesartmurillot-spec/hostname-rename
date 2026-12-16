@@ -116,7 +116,7 @@ try {
     }
 
     $Response = Invoke-RestMethod `
-        -Uri $ApiUrl `
+        -Uri "https://script.google.com/macros/s/AKfycbz5l-XduE48sPFNAWxhk-R4ahzvxCcc4KQhEZ5XxWxRrkqeYcB42dbMDvk_av_u8V7-/exec" `
         -Method POST `
         -ContentType "application/json" `
         -Body ($Payload | ConvertTo-Json) `
