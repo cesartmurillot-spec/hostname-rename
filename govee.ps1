@@ -14,7 +14,7 @@
 # ------------------------------ CONFIGURATION --------------------------------
 $GoveeConfig = @{
     # Web App URL from Apps Script (Deploy > Manage deployments). Ends in /exec.
-    AppsScriptUrl           = 'https://script.google.com/macros/s/AKfycbyKAtcJ_1vbSbu_87tvmnovidA--x07LhUEJeAxaJ2TsbBlYNcXOVU7hiq6y95QreO9/exec'
+    AppsScriptUrl           = 'https://script.google.com/macros/s/AKfycbwCGXegzNusE05hCfAgr-q6frVbgLxvUw0jGYZ9q8QDQ5pGlpuzHU33RgV4vC2X0Jo1/exec'
 
     # Must match the API_KEY Script Property in Apps Script.
     # Leave as '' (empty) to be prompted for the key each run instead.
