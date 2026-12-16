@@ -96,7 +96,7 @@ function Invoke-GoveeRegistration {
     function Send-Registration {
         param([string]$Hostname, [string]$Representative, [string]$ApiKey)
 
-        # Field names must match -Registration.gs exactly.
+        # Field names must match GOVEE-Registration.gs exactly.
         $payload = [ordered]@{
             businessProgram = $Config.BusinessProgram
             hostname        = $Hostname
@@ -170,7 +170,7 @@ function Invoke-GoveeRegistration {
 
     # ------------------------------ Banner -----------------------------------
     Write-Host ''
-    Write-Host '===  Computer Registration ===' -ForegroundColor Cyan
+    Write-Host '=== GOVEE Computer Registration ===' -ForegroundColor Cyan
     Write-Host ''
 
     # ------------------------ 1. Environment checks --------------------------
@@ -369,4 +369,4 @@ function Invoke-GoveeRegistration {
     Write-Host ''
 }
 
-Invoke-Registration -Config $Config
+Invoke-GoveeRegistration -Config $GoveeConfig
