@@ -253,7 +253,7 @@ function Invoke-GoveeRegistration {
         return
     }
 
-    $representative = $null
+    <#$representative = $null
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $candidate = (([string](Read-Host 'Representative (full name)')) -replace '\s+', ' ').Trim()
         $problem = Get-RepresentativeError -Name $candidate
@@ -263,7 +263,7 @@ function Invoke-GoveeRegistration {
     if (-not $representative) {
         Write-Fail 'Too many invalid attempts. No changes were made.'
         return
-    }
+    }#>
 
     $requestedHostname = ($Config.HostnamePrefix + $identifier).ToUpper()
 
@@ -303,7 +303,7 @@ function Invoke-GoveeRegistration {
     Write-Host '------------- Please confirm -------------'
     Write-Host "Current hostname   : $currentName"
     Write-Host "New hostname       : $requestedHostname"
-    Write-Host "Representative     : $representative"
+    #Write-Host "Representative     : $representative"
     Write-Host "Business program   : $($Config.BusinessProgram)"
     Write-Host '------------------------------------------'
     $confirm = ([string](Read-Host 'Proceed? (Y/N)')).Trim()
@@ -337,8 +337,9 @@ function Invoke-GoveeRegistration {
 
     # --------------------------- 8. Google Sheets registration ---------------
     Write-Step 'Registering the computer in Google Sheets...'
-    $result = Send-Registration -Hostname $requestedHostname -Representative $representative -ApiKey $apiKey
-
+    #$result = Send-Registration -Hostname $requestedHostname -Representative $representative -ApiKey $apiKey
+    $result = Send-Registration -Hostname $requestedHostname -ApiKey $apiKey
+    
     Write-Host ''
     switch ($result.Status) {
         'Success' {
